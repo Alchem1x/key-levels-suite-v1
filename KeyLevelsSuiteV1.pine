@@ -1,124 +1,65 @@
 //@version=6
+// Key Levels Suite v1 — futures-focused, confirmed-only key levels.
+// Scope: Day (Globex open, NY/RTH open, previous-day H/L/C/EQ/O) and
+// H4 (current 4H open, previous 4H H/L/C/EQ) + a 4H close countdown.
+// All higher-timeframe values are pulled non-repainting: previous-period
+// data is fully confirmed, and "open" levels are fixed the instant their
+// period begins. Right-side line+label markers, with optional merging of
+// near-duplicate levels.
 indicator("Key Levels Suite v1", "KLS v1", overlay = true, max_lines_count = 500, max_labels_count = 500)
-plot(na, "anchor", display = display.none)
 
 //------------------------------------------------------------------------------
-// Controls
+// Inputs
 //------------------------------------------------------------------------------
 grpMain = "Controls"
-showDay      = input.bool(true, "Day Levels", group = grpMain, inline = "a")
-showHTF      = input.bool(true, "HTF Levels", group = grpMain, inline = "a")
-showSessions = input.bool(true, "Session Levels", group = grpMain, inline = "b")
-showPivots   = input.bool(false, "Pivot Levels", group = grpMain, inline = "b")
-showFibs     = input.bool(true, "Range Fibs", group = grpMain, inline = "c")
-showOR       = input.bool(false, "Opening Ranges", group = grpMain, inline = "c")
-showH4       = input.bool(true, "H4 Levels", group = grpMain, inline = "d")
-showManual   = input.bool(false, "Manual Levels", group = grpMain, inline = "d")
+showDay = input.bool(true, "Day Levels", group = grpMain, inline = "a")
+showH4  = input.bool(true, "H4 Levels",  group = grpMain, inline = "a")
 
 grpTime = "Time"
-tzMode = input.string("New York", "Timezone Mode", options = ["New York", "Exchange", "Custom"], group = grpTime)
+tzMode   = input.string("New York", "Timezone", options = ["New York", "Exchange", "Custom"], group = grpTime)
 customTz = input.string("America/New_York", "Custom Timezone", group = grpTime)
+rthSess  = input.session("0930-1600", "NY / RTH Session", group = grpTime)
 string tz = tzMode == "Exchange" ? syminfo.timezone : tzMode == "Custom" ? customTz : "America/New_York"
-asiaSess   = input.session("1800-0000", "Asia Session", group = grpTime)
-londonSess = input.session("0200-0500", "London Session", group = grpTime)
-nySess     = input.session("0830-1100", "New York Session", group = grpTime)
-rthSess    = input.session("0930-1600", "RTH Session", group = grpTime)
 
 grpDay = "Day Levels"
-showNYOpen = input.bool(true, "NY Open", group = grpDay, inline = "d1")
-showDayHL  = input.bool(true, "dH/dL", group = grpDay, inline = "d1")
-showPrevD  = input.bool(true, "pdH/pdL/pdC/pdEQ", group = grpDay, inline = "d2")
-
-grpHTF = "HTF Levels"
-showW = input.bool(true, "Weekly", group = grpHTF, inline = "h1")
-showM = input.bool(true, "Monthly", group = grpHTF, inline = "h1")
-showWO = input.bool(false, "wO", group = grpHTF, inline = "h2")
-showWHL = input.bool(true, "pwH/pwL/pwEQ", group = grpHTF, inline = "h2")
-showMO = input.bool(false, "mO", group = grpHTF, inline = "h3")
-showMHL = input.bool(true, "pmH/pmL/pmEQ", group = grpHTF, inline = "h3")
-
-grpSess = "Session Levels"
-showSessO = input.bool(true, "O", group = grpSess, inline = "s1")
-showSessH = input.bool(false, "H", group = grpSess, inline = "s1")
-showSessL = input.bool(false, "L", group = grpSess, inline = "s1")
-showSessEQ = input.bool(false, "EQ", group = grpSess, inline = "s1")
-showAsia = input.bool(false, "Asia", group = grpSess, inline = "s2")
-showLondon = input.bool(true, "London", group = grpSess, inline = "s2")
-showNY = input.bool(true, "NY", group = grpSess, inline = "s2")
-showRTH = input.bool(false, "RTH", group = grpSess, inline = "s2")
-
-grpFibs = "Range Fibs"
-fibFromDay = input.bool(true, "Previous Day", group = grpFibs, inline = "f0")
-fibFromWeek = input.bool(false, "Previous Week", group = grpFibs, inline = "f0")
-fib382 = input.bool(true, "0.382", group = grpFibs, inline = "f1")
-fib50  = input.bool(true, "0.5", group = grpFibs, inline = "f1")
-fib618 = input.bool(true, "0.618", group = grpFibs, inline = "f1")
-fib786 = input.bool(false, "0.786", group = grpFibs, inline = "f2")
-fib1272 = input.bool(false, "1.272", group = grpFibs, inline = "f2")
-fib1618 = input.bool(false, "1.618", group = grpFibs, inline = "f2")
-
-grpOR = "Opening Ranges"
-orNY = input.bool(true, "NY OR", group = grpOR, inline = "o1")
-orRTH = input.bool(false, "RTH OR", group = grpOR, inline = "o1")
-or5 = input.bool(true, "5m", group = grpOR, inline = "o2")
-or15 = input.bool(true, "15m", group = grpOR, inline = "o2")
+dOpenOn  = input.bool(true,  "Day Open (Globex)",   group = grpDay)
+nyOpenOn = input.bool(true,  "NY / RTH Open",       group = grpDay)
+pdHLOn   = input.bool(true,  "Prev Day High / Low", group = grpDay)
+pdCOn    = input.bool(true,  "Prev Day Close",      group = grpDay)
+pdEQOn   = input.bool(false, "Prev Day EQ",         group = grpDay)
+pdOOn    = input.bool(false, "Prev Day Open",       group = grpDay)
 
 grpH4 = "H4 Levels"
-h4OpenOn = input.bool(true, "H4 Open", group = grpH4, inline = "h4")
-h4HighOn = input.bool(true, "H4 High", group = grpH4, inline = "h4")
-h4CloseOn = input.bool(true, "H4 Close", group = grpH4, inline = "h4")
-h4PrevHLOn = input.bool(false, "Prev H4 H/L", group = grpH4, inline = "h4")
-showH4Timer = input.bool(true, "H4 Countdown", group = grpH4)
-
-grpManual = "Manual Levels"
-m1On = input.bool(false, "M1", group = grpManual, inline = "m1")
-m1Price = input.float(0.0, "", group = grpManual, inline = "m1")
-m1Name = input.string("M1", "", group = grpManual, inline = "m1")
-m2On = input.bool(false, "M2", group = grpManual, inline = "m2")
-m2Price = input.float(0.0, "", group = grpManual, inline = "m2")
-m2Name = input.string("M2", "", group = grpManual, inline = "m2")
-m3On = input.bool(false, "M3", group = grpManual, inline = "m3")
-m3Price = input.float(0.0, "", group = grpManual, inline = "m3")
-m3Name = input.string("M3", "", group = grpManual, inline = "m3")
+h4OpenOn    = input.bool(true,  "H4 Open (current)",  group = grpH4)
+ph4HLOn     = input.bool(true,  "Prev H4 High / Low", group = grpH4)
+ph4COn      = input.bool(true,  "Prev H4 Close",      group = grpH4)
+ph4EQOn     = input.bool(false, "Prev H4 EQ",         group = grpH4)
+showH4Timer = input.bool(true,  "H4 Close Countdown", group = grpH4)
 
 grpStyle = "Appearance"
-rightOffset = input.int(12, "Right Offset (bars)", minval = 1, maxval = 200, group = grpStyle)
-markerWidth = input.int(4, "Marker Width (bars)", minval = 1, maxval = 50, group = grpStyle)
-lineWidth = input.int(1, "Line Width", minval = 1, maxval = 3, group = grpStyle)
-showPriceInLabel = input.bool(false, "Show Price In Label", group = grpStyle, inline = "lbl")
-maxVisible = input.int(14, "Max Visible Labels", minval = 6, maxval = 80, group = grpStyle, inline = "lbl")
-maxAbove = input.int(5, "Nearest Above", minval = 1, maxval = 20, group = grpStyle, inline = "side")
-maxBelow = input.int(5, "Nearest Below", minval = 1, maxval = 20, group = grpStyle, inline = "side")
-mergeClose = input.bool(true, "Merge Nearby Levels", group = grpStyle, inline = "mrg")
-mergeTicks = input.int(16, "Merge Ticks", minval = 0, maxval = 200, group = grpStyle, inline = "mrg")
-labelGapTicks = input.int(14, "Label Min Gap (ticks)", minval = 1, maxval = 500, group = grpStyle)
-preferNearPrice = input.bool(true, "Prioritize Near Price", group = grpStyle)
-debug = input.bool(false, "Debug", group = grpStyle)
+rightOffset      = input.int(12, "Right Offset (bars)", minval = 1, maxval = 200, group = grpStyle)
+markerWidth      = input.int(4,  "Marker Width (bars)", minval = 1, maxval = 50,  group = grpStyle)
+lineWidth        = input.int(1,  "Line Width",          minval = 1, maxval = 4,   group = grpStyle)
+showPriceInLabel = input.bool(false, "Show Price In Label", group = grpStyle)
+mergeClose       = input.bool(true, "Merge Nearby Levels", group = grpStyle, inline = "mrg")
+mergeTicks       = input.int(16, "Merge Ticks", minval = 0, maxval = 200, group = grpStyle, inline = "mrg")
 
-grpColors = "Colors"
-colDay = input.color(color.rgb(175, 205, 235), "Day", group = grpColors, inline = "c1")
-colWeek = input.color(color.rgb(245, 200, 150), "Week", group = grpColors, inline = "c1")
-colMonth = input.color(color.rgb(155, 215, 185), "Month", group = grpColors, inline = "c2")
-colSession = input.color(color.rgb(240, 220, 180), "Session", group = grpColors, inline = "c2")
-colFib = input.color(color.rgb(0, 210, 220), "Fib", group = grpColors, inline = "c3")
-colH4 = input.color(color.rgb(220, 180, 255), "H4", group = grpColors, inline = "c3")
-colPivot = input.color(color.rgb(175, 190, 255), "Pivot", group = grpColors, inline = "c4")
-colManual = input.color(color.rgb(255, 255, 255), "Manual", group = grpColors, inline = "c4")
+grpCol = "Colors"
+colDay = input.color(color.rgb(175, 205, 235), "Day / Prev Day", group = grpCol, inline = "c1")
+colNY  = input.color(color.rgb(245, 200, 150), "NY / RTH Open",  group = grpCol, inline = "c1")
+colH4  = input.color(color.rgb(220, 180, 255), "H4",             group = grpCol, inline = "c2")
 
 //------------------------------------------------------------------------------
 // Storage
 //------------------------------------------------------------------------------
-var array<float> rawP = array.new<float>()
-var array<string> rawN = array.new<string>()
-var array<color> rawC = array.new<color>()
-var array<float> lvlP = array.new<float>()
-var array<string> lvlN = array.new<string>()
-var array<color> lvlC = array.new<color>()
-var array<float> selP = array.new<float>()
-var array<string> selN = array.new<string>()
-var array<color> selC = array.new<color>()
-var array<line> markerLines = array.new<line>()
-var array<label> markerLabels = array.new<label>()
+var array<float>  rawP   = array.new<float>()
+var array<string> rawN   = array.new<string>()
+var array<color>  rawC   = array.new<color>()
+var array<float>  lvlP   = array.new<float>()
+var array<string> lvlN   = array.new<string>()
+var array<color>  lvlC   = array.new<color>()
+var array<line>   poolLn = array.new<line>()
+var array<label>  poolLb = array.new<label>()
 
 //------------------------------------------------------------------------------
 // Helpers
@@ -129,43 +70,32 @@ f_add(bool on, float p, string n, color c) =>
         array.push(rawN, n)
         array.push(rawC, c)
 
-f_sort_desc() =>
-    int n = array.size(lvlP)
-    if n > 1
-        for i = 0 to n - 2
-            for j = 0 to n - i - 2
-                float pj = array.get(lvlP, j)
-                float pn = array.get(lvlP, j + 1)
-                if pj < pn
-                    string nj = array.get(lvlN, j)
-                    string nn = array.get(lvlN, j + 1)
-                    color cj = array.get(lvlC, j)
-                    color cn = array.get(lvlC, j + 1)
-                    array.set(lvlP, j, pn)
-                    array.set(lvlP, j + 1, pj)
-                    array.set(lvlN, j, nn)
-                    array.set(lvlN, j + 1, nj)
-                    array.set(lvlC, j, cn)
-                    array.set(lvlC, j + 1, cj)
+f_pad2(int v) =>
+    v < 10 ? "0" + str.tostring(v) : str.tostring(v)
 
-f_compact() =>
+f_label_text(string nm, float p) =>
+    showPriceInLabel ? nm + "  " + str.tostring(p, format.mintick) : nm
+
+// Merge near-duplicate levels, then sort descending by price.
+// Levels are added in priority order, so a merge keeps the first (higher
+// priority) level's color.
+f_finalize() =>
     array.clear(lvlP)
     array.clear(lvlN)
     array.clear(lvlC)
     int n = array.size(rawP)
-    float t = syminfo.mintick * mergeTicks
+    float tol = syminfo.mintick * mergeTicks
     if n > 0
         for i = 0 to n - 1
-            float p = array.get(rawP, i)
+            float p   = array.get(rawP, i)
             string nm = array.get(rawN, i)
-            color cl = array.get(rawC, i)
+            color cl  = array.get(rawC, i)
             bool merged = false
             int m = array.size(lvlP)
-            if mergeClose and m > 0
+            if mergeClose and mergeTicks > 0 and m > 0
                 for j = 0 to m - 1
-                    float ep = array.get(lvlP, j)
-                    if math.abs(ep - p) <= t
-                        array.set(lvlP, j, (ep + p) * 0.5)
+                    if math.abs(array.get(lvlP, j) - p) <= tol
+                        array.set(lvlP, j, (array.get(lvlP, j) + p) * 0.5)
                         array.set(lvlN, j, array.get(lvlN, j) + " / " + nm)
                         merged := true
                         break
@@ -173,332 +103,107 @@ f_compact() =>
                 array.push(lvlP, p)
                 array.push(lvlN, nm)
                 array.push(lvlC, cl)
-    f_sort_desc()
+    int sz = array.size(lvlP)
+    if sz > 1
+        for i = 0 to sz - 2
+            for j = 0 to sz - i - 2
+                if array.get(lvlP, j) < array.get(lvlP, j + 1)
+                    float tp  = array.get(lvlP, j)
+                    string tn = array.get(lvlN, j)
+                    color tc  = array.get(lvlC, j)
+                    array.set(lvlP, j, array.get(lvlP, j + 1))
+                    array.set(lvlN, j, array.get(lvlN, j + 1))
+                    array.set(lvlC, j, array.get(lvlC, j + 1))
+                    array.set(lvlP, j + 1, tp)
+                    array.set(lvlN, j + 1, tn)
+                    array.set(lvlC, j + 1, tc)
 
-f_trim_to_max() =>
-    if preferNearPrice
-        array.clear(selP)
-        array.clear(selN)
-        array.clear(selC)
-
-        int upCount = math.min(maxAbove, maxVisible)
-        int dnCount = math.min(maxBelow, maxVisible - upCount)
-
-        for k = 0 to upCount - 1
-            int nUp = array.size(lvlP)
-            int bestIdxUp = -1
-            float bestDistUp = 1e12
-            if nUp > 0
-                for i = 0 to nUp - 1
-                    float p = array.get(lvlP, i)
-                    if p >= close
-                        float d = p - close
-                        if d < bestDistUp
-                            bestDistUp := d
-                            bestIdxUp := i
-            if bestIdxUp >= 0
-                array.push(selP, array.get(lvlP, bestIdxUp))
-                array.push(selN, array.get(lvlN, bestIdxUp))
-                array.push(selC, array.get(lvlC, bestIdxUp))
-                array.remove(lvlP, bestIdxUp)
-                array.remove(lvlN, bestIdxUp)
-                array.remove(lvlC, bestIdxUp)
-
-        for k = 0 to dnCount - 1
-            int nDn = array.size(lvlP)
-            int bestIdxDn = -1
-            float bestDistDn = 1e12
-            if nDn > 0
-                for i = 0 to nDn - 1
-                    float p = array.get(lvlP, i)
-                    if p < close
-                        float d = close - p
-                        if d < bestDistDn
-                            bestDistDn := d
-                            bestIdxDn := i
-            if bestIdxDn >= 0
-                array.push(selP, array.get(lvlP, bestIdxDn))
-                array.push(selN, array.get(lvlN, bestIdxDn))
-                array.push(selC, array.get(lvlC, bestIdxDn))
-                array.remove(lvlP, bestIdxDn)
-                array.remove(lvlN, bestIdxDn)
-                array.remove(lvlC, bestIdxDn)
-
-        while array.size(selP) < maxVisible and array.size(lvlP) > 0
-            int nRest = array.size(lvlP)
-            int bestIdxRest = 0
-            float bestDistRest = 1e12
-            for i = 0 to nRest - 1
-                float d = math.abs(array.get(lvlP, i) - close)
-                if d < bestDistRest
-                    bestDistRest := d
-                    bestIdxRest := i
-            array.push(selP, array.get(lvlP, bestIdxRest))
-            array.push(selN, array.get(lvlN, bestIdxRest))
-            array.push(selC, array.get(lvlC, bestIdxRest))
-            array.remove(lvlP, bestIdxRest)
-            array.remove(lvlN, bestIdxRest)
-            array.remove(lvlC, bestIdxRest)
-
-        array.clear(lvlP)
-        array.clear(lvlN)
-        array.clear(lvlC)
-        int s = array.size(selP)
-        if s > 0
-            for i = 0 to s - 1
-                array.push(lvlP, array.get(selP, i))
-                array.push(lvlN, array.get(selN, i))
-                array.push(lvlC, array.get(selC, i))
-        f_sort_desc()
-    else
-        while array.size(lvlP) > maxVisible
-            array.pop(lvlP)
-            array.pop(lvlN)
-            array.pop(lvlC)
-    0
-
-f_label_text(string nm, float p) =>
-    showPriceInLabel ? nm + " " + str.tostring(p, format.mintick) : nm
-
-f_pad2(int v) =>
-    v < 10 ? "0" + str.tostring(v) : str.tostring(v)
-
-f_render_markers() =>
-    int n = array.size(lvlP)
+// Draw a short horizontal marker + label to the right of the last bar for
+// each level, recycling pooled line/label objects across bars.
+f_render() =>
+    int n  = array.size(lvlP)
     int x1 = bar_index + rightOffset
     int x2 = x1 + markerWidth
     if n > 0
         for i = 0 to n - 1
-            float p = array.get(lvlP, i)
+            float p   = array.get(lvlP, i)
             string nm = array.get(lvlN, i)
-            color cl = array.get(lvlC, i)
-            line ln = na
-            if i >= array.size(markerLines)
-                ln := line.new(x1, p, x2, p, xloc = xloc.bar_index, extend = extend.none, color = cl, style = line.style_solid, width = lineWidth)
-                array.push(markerLines, ln)
+            color cl  = array.get(lvlC, i)
+            if i >= array.size(poolLn)
+                array.push(poolLn, line.new(x1, p, x2, p, xloc = xloc.bar_index, color = cl, width = lineWidth))
+                array.push(poolLb, label.new(x2 + 1, p, f_label_text(nm, p), xloc = xloc.bar_index, style = label.style_none, textcolor = cl, color = color.new(color.black, 100), size = size.small))
             else
-                ln := array.get(markerLines, i)
+                line ln = array.get(poolLn, i)
                 line.set_xy1(ln, x1, p)
                 line.set_xy2(ln, x2, p)
                 line.set_color(ln, cl)
                 line.set_width(ln, lineWidth)
-                line.set_style(ln, line.style_solid)
-            label lb = na
-            if i >= array.size(markerLabels)
-                lb := label.new(x2 + 1, p, f_label_text(nm, p), xloc = xloc.bar_index, style = label.style_none, textcolor = cl, color = color.new(color.black, 100), size = size.small)
-                array.push(markerLabels, lb)
-            else
-                lb := array.get(markerLabels, i)
+                label lb = array.get(poolLb, i)
                 label.set_xy(lb, x2 + 1, p)
                 label.set_text(lb, f_label_text(nm, p))
                 label.set_textcolor(lb, cl)
-                label.set_color(lb, color.new(color.black, 100))
-                label.set_size(lb, size.small)
-    int lnCount = array.size(markerLines)
-    if lnCount > n
-        for i = n to lnCount - 1
-            line ln = array.get(markerLines, i)
-            line.set_xy1(ln, bar_index, close)
-            line.set_xy2(ln, bar_index, close)
+    int poolN = array.size(poolLn)
+    if poolN > n
+        for i = n to poolN - 1
+            line ln = array.get(poolLn, i)
             line.set_color(ln, color.new(color.black, 100))
-    int lbCount = array.size(markerLabels)
-    if lbCount > n
-        for i = n to lbCount - 1
-            label lb = array.get(markerLabels, i)
+            label lb = array.get(poolLb, i)
             label.set_text(lb, "")
-            label.set_color(lb, color.new(color.black, 100))
+            label.set_textcolor(lb, color.new(color.black, 100))
 
 //------------------------------------------------------------------------------
-// Market data
+// Market data (confirmed / non-repainting)
+//   open      -> current period's open, fixed at period start
+//   *[1]      -> previous, fully closed period
 //------------------------------------------------------------------------------
-[dO, dH, dL, dC, pdO, pdH, pdL, pdC] = request.security(syminfo.tickerid, "D", [open, high, low, close, open[1], high[1], low[1], close[1]], gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
-[wO, wH, wL, wC, pwO, pwH, pwL, pwC] = request.security(syminfo.tickerid, "W", [open, high, low, close, open[1], high[1], low[1], close[1]], gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
-[mO, mH, mL, mC, pmO, pmH, pmL, pmC] = request.security(syminfo.tickerid, "M", [open, high, low, close, open[1], high[1], low[1], close[1]], gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
-[h4O, h4H, h4L, h4C, ph4H, ph4L] = request.security(syminfo.tickerid, "240", [open, high, low, close, high[1], low[1]], gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
+[dOpen, pdO, pdH, pdL, pdC] = request.security(syminfo.tickerid, "D", [open, open[1], high[1], low[1], close[1]], gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
+[h4Open, ph4H, ph4L, ph4C]  = request.security(syminfo.tickerid, "240", [open, high[1], low[1], close[1]],        gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
 
-// Session trackers
-inAsia = not na(time(timeframe.period, asiaSess, tz))
-inLondon = not na(time(timeframe.period, londonSess, tz))
-inNY = not na(time(timeframe.period, nySess, tz))
+// NY/RTH open: fixed at the first tick of the RTH session, never repaints.
 inRTH = not na(time(timeframe.period, rthSess, tz))
-
-f_track_session(bool inSess) =>
-    var float so = na
-    var float sh = na
-    var float sl = na
-    bool start = inSess and not inSess[1]
-    if start
-        so := open
-        sh := high
-        sl := low
-    else if inSess
-        sh := math.max(nz(sh, high), high)
-        sl := math.min(nz(sl, low), low)
-    [so, sh, sl]
-
-[asiaO, asiaH, asiaL] = f_track_session(inAsia)
-[lonO, lonH, lonL] = f_track_session(inLondon)
-[nyO, nyH, nyL] = f_track_session(inNY)
-[rthO, rthH, rthL] = f_track_session(inRTH)
-
-f_track_or(bool inSess, int mins) =>
-    var int t0 = na
-    var float oh = na
-    var float ol = na
-    bool start = inSess and not inSess[1]
-    if start
-        t0 := time
-        oh := high
-        ol := low
-    else if inSess and not na(t0) and time < t0 + mins * 60000
-        oh := math.max(nz(oh, high), high)
-        ol := math.min(nz(ol, low), low)
-    [oh, ol]
-
-[nyOR5H, nyOR5L] = f_track_or(inNY, 5)
-[nyOR15H, nyOR15L] = f_track_or(inNY, 15)
-[rthOR5H, rthOR5L] = f_track_or(inRTH, 5)
-[rthOR15H, rthOR15L] = f_track_or(inRTH, 15)
-
-f_pivots(float h, float l, float c) =>
-    float p = (h + l + c) / 3.0
-    float r1 = 2.0 * p - l
-    float s1 = 2.0 * p - h
-    [p, r1, s1]
-
-[dp, dr1, ds1] = f_pivots(pdH, pdL, pdC)
-[wp, wr1, ws1] = f_pivots(pwH, pwL, pwC)
-
-f_fibs(float hi, float lo, string pref) =>
-    float r = hi - lo
-    if fib382
-        f_add(true, lo + r * 0.382, pref + "0.382", colFib)
-    if fib50
-        f_add(true, lo + r * 0.5, pref + "0.5", colFib)
-    if fib618
-        f_add(true, lo + r * 0.618, pref + "0.618", colFib)
-    if fib786
-        f_add(true, lo + r * 0.786, pref + "0.786", colFib)
-    if fib1272
-        f_add(true, lo + r * 1.272, pref + "1.272", colFib)
-    if fib1618
-        f_add(true, lo + r * 1.618, pref + "1.618", colFib)
+var float nyOpen = na
+if timeframe.isintraday and inRTH and not inRTH[1]
+    nyOpen := open
 
 //------------------------------------------------------------------------------
-// Populate levels
+// Populate levels (priority order: most significant first)
 //------------------------------------------------------------------------------
 array.clear(rawP)
 array.clear(rawN)
 array.clear(rawC)
 
 if showDay
-    f_add(showNYOpen, dO, "dO", colDay)
-    f_add(showDayHL, dH, "dH", colDay)
-    f_add(showDayHL, dL, "dL", colDay)
-    f_add(showPrevD, pdH, "pdH", colDay)
-    f_add(showPrevD, pdL, "pdL", colDay)
-    f_add(showPrevD, pdC, "pdC", colDay)
-    f_add(showPrevD, (pdH + pdL) * 0.5, "pdEQ", colDay)
-
-if showHTF and showW
-    f_add(showWO, wO, "wO", colWeek)
-    f_add(showWHL, pwH, "pwH", colWeek)
-    f_add(showWHL, pwL, "pwL", colWeek)
-    f_add(showWHL, (pwH + pwL) * 0.5, "pwEQ", colWeek)
-if showHTF and showM
-    f_add(showMO, mO, "mO", colMonth)
-    f_add(showMHL, pmH, "pmH", colMonth)
-    f_add(showMHL, pmL, "pmL", colMonth)
-    f_add(showMHL, (pmH + pmL) * 0.5, "pmEQ", colMonth)
-
-if showSessions
-    if showAsia
-        f_add(showSessO, asiaO, "Asia O", colSession)
-        f_add(showSessH, asiaH, "Asia H", colSession)
-        f_add(showSessL, asiaL, "Asia L", colSession)
-        f_add(showSessEQ, (asiaH + asiaL) * 0.5, "Asia EQ", colSession)
-    if showLondon
-        f_add(showSessO, lonO, "London O", colSession)
-        f_add(showSessH, lonH, "London H", colSession)
-        f_add(showSessL, lonL, "London L", colSession)
-        f_add(showSessEQ, (lonH + lonL) * 0.5, "London EQ", colSession)
-    if showNY
-        f_add(showSessO, nyO, "NY O", colSession)
-        f_add(showSessH, nyH, "NY H", colSession)
-        f_add(showSessL, nyL, "NY L", colSession)
-        f_add(showSessEQ, (nyH + nyL) * 0.5, "NY EQ", colSession)
-    if showRTH
-        f_add(showSessO, rthO, "RTH O", colSession)
-        f_add(showSessH, rthH, "RTH H", colSession)
-        f_add(showSessL, rthL, "RTH L", colSession)
-        f_add(showSessEQ, (rthH + rthL) * 0.5, "RTH EQ", colSession)
-
-if showPivots
-    f_add(true, dp, "dP", colPivot)
-    f_add(true, dr1, "dR1", colPivot)
-    f_add(true, ds1, "dS1", colPivot)
-    f_add(true, wp, "wP", colPivot)
-    f_add(true, wr1, "wR1", colPivot)
-    f_add(true, ws1, "wS1", colPivot)
-
-if showFibs
-    if fibFromDay
-        f_fibs(pdH, pdL, "pd ")
-    if fibFromWeek
-        f_fibs(pwH, pwL, "pw ")
-
-if showOR
-    if orNY and or5
-        f_add(true, nyOR5H, "NY OR5 H", colSession)
-        f_add(true, nyOR5L, "NY OR5 L", colSession)
-    if orNY and or15
-        f_add(true, nyOR15H, "NY OR15 H", colSession)
-        f_add(true, nyOR15L, "NY OR15 L", colSession)
-    if orRTH and or5
-        f_add(true, rthOR5H, "RTH OR5 H", colSession)
-        f_add(true, rthOR5L, "RTH OR5 L", colSession)
-    if orRTH and or15
-        f_add(true, rthOR15H, "RTH OR15 H", colSession)
-        f_add(true, rthOR15L, "RTH OR15 L", colSession)
+    f_add(pdHLOn, pdH, "pdH", colDay)
+    f_add(pdHLOn, pdL, "pdL", colDay)
+    f_add(pdCOn,  pdC, "pdC", colDay)
+    f_add(nyOpenOn, nyOpen, "NYO", colNY)
+    f_add(dOpenOn,  dOpen,  "dO",  colDay)
+    f_add(pdEQOn, (pdH + pdL) * 0.5, "pdEQ", colDay)
+    f_add(pdOOn,  pdO, "pdO", colDay)
 
 if showH4
-    f_add(h4OpenOn, h4O, "4H O", colH4)
-    f_add(h4HighOn, h4H, "4H H", colH4)
-    f_add(h4CloseOn, h4C, "4H C", colH4)
-    f_add(h4PrevHLOn, ph4H, "p4H H", colH4)
-    f_add(h4PrevHLOn, ph4L, "p4H L", colH4)
+    f_add(ph4HLOn, ph4H, "p4H H", colH4)
+    f_add(ph4HLOn, ph4L, "p4H L", colH4)
+    f_add(ph4COn,  ph4C, "p4H C", colH4)
+    f_add(h4OpenOn, h4Open, "4H O", colH4)
+    f_add(ph4EQOn, (ph4H + ph4L) * 0.5, "p4H EQ", colH4)
 
-if showManual
-    f_add(m1On, m1Price, m1Name, colManual)
-    f_add(m2On, m2Price, m2Name, colManual)
-    f_add(m3On, m3Price, m3Name, colManual)
-
-f_compact()
-f_trim_to_max()
-f_render_markers()
+f_finalize()
+f_render()
 
 //------------------------------------------------------------------------------
-// H4 countdown
+// H4 close countdown
+//   lookahead_on is safe (and required) for time_close: it returns the close
+//   time of the CURRENT developing 4H bar so the timer counts down correctly.
 //------------------------------------------------------------------------------
 var table timerTbl = table.new(position.top_right, 1, 1, bgcolor = color.new(color.black, 20), frame_color = color.new(color.white, 80), frame_width = 1)
-h4CloseTime = request.security(syminfo.tickerid, "240", time_close, gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
+h4CloseTime = request.security(syminfo.tickerid, "240", time_close, gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_on)
 msLeft = int(math.max(0, h4CloseTime - timenow))
-hh = msLeft / 3600000
-mm = (msLeft % 3600000) / 60000
-ss = (msLeft % 60000) / 1000
-timerText = "H4 close in " + f_pad2(hh) + ":" + f_pad2(mm) + ":" + f_pad2(ss)
-if barstate.islast and showH4Timer
-    table.cell(timerTbl, 0, 0, timerText, text_color = color.rgb(230, 235, 245), text_size = size.small)
-if barstate.islast and not showH4Timer
-    table.cell(timerTbl, 0, 0, "", text_color = color.new(color.white, 100))
-
-//------------------------------------------------------------------------------
-// Debug panel
-//------------------------------------------------------------------------------
-var table dbg = table.new(position.bottom_right, 1, 2, bgcolor = color.new(color.black, 30))
-if barstate.islast and debug
-    table.cell(dbg, 0, 0, "raw: " + str.tostring(array.size(rawP)), text_color = color.white)
-    table.cell(dbg, 0, 1, "drawn: " + str.tostring(array.size(lvlP)), text_color = color.white)
-if barstate.islast and not debug
-    table.cell(dbg, 0, 0, "", text_color = color.new(color.white, 100))
-    table.cell(dbg, 0, 1, "", text_color = color.new(color.white, 100))
+hh = int(msLeft / 3600000)
+mm = int((msLeft % 3600000) / 60000)
+ss = int((msLeft % 60000) / 1000)
+if barstate.islast
+    if showH4Timer
+        table.cell(timerTbl, 0, 0, "H4 close  " + f_pad2(hh) + ":" + f_pad2(mm) + ":" + f_pad2(ss), text_color = color.rgb(230, 235, 245), text_size = size.small)
+    else
+        table.cell(timerTbl, 0, 0, "", text_color = color.new(color.white, 100))
