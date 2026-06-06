@@ -1,19 +1,29 @@
 //@version=6
-// Key Levels Suite v1 — futures-focused, confirmed-only key levels.
-// Scope: Day (Globex open, NY/RTH open, previous-day H/L/C/EQ/O) and
-// H4 (current 4H open, previous 4H H/L/C/EQ) + a 4H close countdown.
-// All higher-timeframe values are pulled non-repainting: previous-period
-// data is fully confirmed, and "open" levels are fixed the instant their
-// period begins. Right-side line+label markers, with optional merging of
-// near-duplicate levels.
+// Key Levels Suite v1 — futures-focused key levels.
+//
+// Levels:
+//   Day    — live day High/Low, Globex open, NY/RTH open, prev-day H/L/C/EQ/O
+//   Week   — live week High/Low, week open/EQ (optional)
+//   Month  — live month High/Low, month open/EQ (optional)
+//   H4     — current 4H open, prev 4H H/L/C/EQ, + 4H close countdown
+//   IB     — Initial Balance High/Low (first N min of RTH) + midpoint
+//   ADR    — Average Daily Range projection (today's low+ADR / high-ADR)
+//
+// Day/Week/Month H/L are the CURRENT developing extremes (they update intraday
+// as new highs/lows print). Previous-period values are confirmed and fixed.
+// Open levels are fixed the instant their period begins.
 indicator("Key Levels Suite v1", "KLS v1", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 //------------------------------------------------------------------------------
 // Inputs
 //------------------------------------------------------------------------------
 grpMain = "Controls"
-showDay = input.bool(true, "Day Levels", group = grpMain, inline = "a")
-showH4  = input.bool(true, "H4 Levels",  group = grpMain, inline = "a")
+showDay   = input.bool(true, "Day Levels",      group = grpMain, inline = "a")
+showH4    = input.bool(true, "H4 Levels",        group = grpMain, inline = "a")
+showWeek  = input.bool(true, "Week Levels",      group = grpMain, inline = "b")
+showMonth = input.bool(true, "Month Levels",     group = grpMain, inline = "b")
+showIB    = input.bool(true, "Initial Balance",  group = grpMain, inline = "c")
+showADR   = input.bool(true, "ADR Projection",   group = grpMain, inline = "c")
 
 grpTime = "Time"
 tzMode   = input.string("New York", "Timezone", options = ["New York", "Exchange", "Custom"], group = grpTime)
@@ -22,12 +32,23 @@ rthSess  = input.session("0930-1600", "NY / RTH Session", group = grpTime)
 string tz = tzMode == "Exchange" ? syminfo.timezone : tzMode == "Custom" ? customTz : "America/New_York"
 
 grpDay = "Day Levels"
-dOpenOn  = input.bool(true,  "Day Open (Globex)",   group = grpDay)
-nyOpenOn = input.bool(true,  "NY / RTH Open",       group = grpDay)
-pdHLOn   = input.bool(true,  "Prev Day High / Low", group = grpDay)
-pdCOn    = input.bool(true,  "Prev Day Close",      group = grpDay)
-pdEQOn   = input.bool(false, "Prev Day EQ",         group = grpDay)
-pdOOn    = input.bool(false, "Prev Day Open",       group = grpDay)
+dHLOn    = input.bool(true,  "Day High / Low (live)", group = grpDay)
+dOpenOn  = input.bool(true,  "Day Open (Globex)",     group = grpDay)
+nyOpenOn = input.bool(true,  "NY / RTH Open",         group = grpDay)
+pdHLOn   = input.bool(true,  "Prev Day High / Low",   group = grpDay)
+pdCOn    = input.bool(true,  "Prev Day Close",        group = grpDay)
+pdEQOn   = input.bool(false, "Prev Day EQ",           group = grpDay)
+pdOOn    = input.bool(false, "Prev Day Open",         group = grpDay)
+
+grpWeek = "Week Levels"
+wHLOn = input.bool(true,  "Week High / Low (live)", group = grpWeek)
+wOOn  = input.bool(false, "Week Open",              group = grpWeek)
+wEQOn = input.bool(false, "Week EQ",                group = grpWeek)
+
+grpMonth = "Month Levels"
+mHLOn = input.bool(true,  "Month High / Low (live)", group = grpMonth)
+mOOn  = input.bool(false, "Month Open",              group = grpMonth)
+mEQOn = input.bool(false, "Month EQ",                group = grpMonth)
 
 grpH4 = "H4 Levels"
 h4OpenOn    = input.bool(true,  "H4 Open (current)",  group = grpH4)
@@ -35,6 +56,13 @@ ph4HLOn     = input.bool(true,  "Prev H4 High / Low", group = grpH4)
 ph4COn      = input.bool(true,  "Prev H4 Close",      group = grpH4)
 ph4EQOn     = input.bool(false, "Prev H4 EQ",         group = grpH4)
 showH4Timer = input.bool(true,  "H4 Close Countdown", group = grpH4)
+
+grpIB = "Initial Balance"
+ibMinutes = input.int(60, "IB Minutes (from RTH open)", minval = 1, maxval = 480, group = grpIB)
+ibMidOn   = input.bool(false, "IB Midpoint", group = grpIB)
+
+grpADR = "ADR Projection"
+adrLen = input.int(14, "ADR Length (days)", minval = 1, maxval = 100, group = grpADR)
 
 grpStyle = "Appearance"
 rightOffset      = input.int(12, "Right Offset (bars)", minval = 1, maxval = 200, group = grpStyle)
@@ -45,9 +73,13 @@ mergeClose       = input.bool(true, "Merge Nearby Levels", group = grpStyle, inl
 mergeTicks       = input.int(16, "Merge Ticks", minval = 0, maxval = 200, group = grpStyle, inline = "mrg")
 
 grpCol = "Colors"
-colDay = input.color(color.rgb(175, 205, 235), "Day / Prev Day", group = grpCol, inline = "c1")
-colNY  = input.color(color.rgb(245, 200, 150), "NY / RTH Open",  group = grpCol, inline = "c1")
-colH4  = input.color(color.rgb(220, 180, 255), "H4",             group = grpCol, inline = "c2")
+colDay   = input.color(color.rgb(175, 205, 235), "Day",             group = grpCol, inline = "c1")
+colNY    = input.color(color.rgb(245, 200, 150), "NY / RTH Open",   group = grpCol, inline = "c1")
+colWeek  = input.color(color.rgb(155, 215, 185), "Week",            group = grpCol, inline = "c2")
+colMonth = input.color(color.rgb(175, 190, 255), "Month",           group = grpCol, inline = "c2")
+colH4    = input.color(color.rgb(220, 180, 255), "H4",              group = grpCol, inline = "c3")
+colIB    = input.color(color.rgb(240, 220, 180), "Initial Balance", group = grpCol, inline = "c3")
+colADR   = input.color(color.rgb(0, 210, 220),   "ADR",             group = grpCol, inline = "c4")
 
 //------------------------------------------------------------------------------
 // Storage
@@ -76,9 +108,8 @@ f_pad2(int v) =>
 f_label_text(string nm, float p) =>
     showPriceInLabel ? nm + "  " + str.tostring(p, format.mintick) : nm
 
-// Merge near-duplicate levels, then sort descending by price.
-// Levels are added in priority order, so a merge keeps the first (higher
-// priority) level's color.
+// Merge near-duplicate levels, then sort descending by price. Levels are added
+// in priority order, so a merge keeps the first (higher priority) level's color.
 f_finalize() =>
     array.clear(lvlP)
     array.clear(lvlN)
@@ -118,8 +149,8 @@ f_finalize() =>
                     array.set(lvlN, j + 1, tn)
                     array.set(lvlC, j + 1, tc)
 
-// Draw a short horizontal marker + label to the right of the last bar for
-// each level, recycling pooled line/label objects across bars.
+// Draw a short horizontal marker + label to the right of the last bar for each
+// level, recycling pooled line/label objects across bars.
 f_render() =>
     int n  = array.size(lvlP)
     int x1 = bar_index + rightOffset
@@ -152,18 +183,38 @@ f_render() =>
             label.set_textcolor(lb, color.new(color.black, 100))
 
 //------------------------------------------------------------------------------
-// Market data (confirmed / non-repainting)
-//   open      -> current period's open, fixed at period start
-//   *[1]      -> previous, fully closed period
+// Market data
+//   high / low  -> current period's running extreme (updates intraday)
+//   open        -> current period's open, fixed at period start
+//   *[1]        -> previous, fully closed period (confirmed)
 //------------------------------------------------------------------------------
-[dOpen, pdO, pdH, pdL, pdC] = request.security(syminfo.tickerid, "D", [open, open[1], high[1], low[1], close[1]], gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
-[h4Open, ph4H, ph4L, ph4C]  = request.security(syminfo.tickerid, "240", [open, high[1], low[1], close[1]],        gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
+[dOpen, dH, dL, pdO, pdH, pdL, pdC] = request.security(syminfo.tickerid, "D", [open, high, low, open[1], high[1], low[1], close[1]], gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
+[wOpen, wH, wL]                     = request.security(syminfo.tickerid, "W", [open, high, low], gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
+[mOpen, mH, mL]                     = request.security(syminfo.tickerid, "M", [open, high, low], gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
+[h4Open, ph4H, ph4L, ph4C]          = request.security(syminfo.tickerid, "240", [open, high[1], low[1], close[1]], gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
+// Average of the last `adrLen` COMPLETED daily ranges (today excluded via [1]).
+adr = request.security(syminfo.tickerid, "D", ta.sma(high - low, adrLen)[1], gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
 
-// NY/RTH open: fixed at the first tick of the RTH session, never repaints.
+// RTH session start drives NY open and Initial Balance (intraday charts only).
 inRTH = not na(time(timeframe.period, rthSess, tz))
+bool rthStart = inRTH and not inRTH[1]
 var float nyOpen = na
-if timeframe.isintraday and inRTH and not inRTH[1]
-    nyOpen := open
+var float ibH = na
+var float ibL = na
+var int   ibT0 = na
+if timeframe.isintraday
+    if rthStart
+        nyOpen := open
+        ibT0 := time
+        ibH := high
+        ibL := low
+    else if inRTH and not na(ibT0) and time < ibT0 + ibMinutes * 60000
+        ibH := math.max(nz(ibH, high), high)
+        ibL := math.min(nz(ibL, low), low)
+
+// ADR projection anchored to today's developing extremes.
+float adrHigh = not na(dL) and not na(adr) ? dL + adr : na
+float adrLow  = not na(dH) and not na(adr) ? dH - adr : na
 
 //------------------------------------------------------------------------------
 // Populate levels (priority order: most significant first)
@@ -173,6 +224,8 @@ array.clear(rawN)
 array.clear(rawC)
 
 if showDay
+    f_add(dHLOn, dH, "dH", colDay)
+    f_add(dHLOn, dL, "dL", colDay)
     f_add(pdHLOn, pdH, "pdH", colDay)
     f_add(pdHLOn, pdL, "pdL", colDay)
     f_add(pdCOn,  pdC, "pdC", colDay)
@@ -181,12 +234,33 @@ if showDay
     f_add(pdEQOn, (pdH + pdL) * 0.5, "pdEQ", colDay)
     f_add(pdOOn,  pdO, "pdO", colDay)
 
+if showWeek
+    f_add(wHLOn, wH, "wH", colWeek)
+    f_add(wHLOn, wL, "wL", colWeek)
+    f_add(wOOn,  wOpen, "wO", colWeek)
+    f_add(wEQOn, (wH + wL) * 0.5, "wEQ", colWeek)
+
+if showMonth
+    f_add(mHLOn, mH, "mH", colMonth)
+    f_add(mHLOn, mL, "mL", colMonth)
+    f_add(mOOn,  mOpen, "mO", colMonth)
+    f_add(mEQOn, (mH + mL) * 0.5, "mEQ", colMonth)
+
 if showH4
     f_add(ph4HLOn, ph4H, "p4H H", colH4)
     f_add(ph4HLOn, ph4L, "p4H L", colH4)
     f_add(ph4COn,  ph4C, "p4H C", colH4)
     f_add(h4OpenOn, h4Open, "4H O", colH4)
     f_add(ph4EQOn, (ph4H + ph4L) * 0.5, "p4H EQ", colH4)
+
+if showIB
+    f_add(true, ibH, "IBH", colIB)
+    f_add(true, ibL, "IBL", colIB)
+    f_add(ibMidOn, (ibH + ibL) * 0.5, "IB mid", colIB)
+
+if showADR
+    f_add(true, adrHigh, "ADR H", colADR)
+    f_add(true, adrLow,  "ADR L", colADR)
 
 f_finalize()
 f_render()
