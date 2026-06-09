@@ -8,6 +8,7 @@
 //   H4     — current 4H open, prev 4H H/L/C/EQ, + 4H close countdown
 //   IB     — Initial Balance High/Low (first N min of RTH) + midpoint
 //   ADR    — Average Daily Range projection (today's low+ADR / high-ADR)
+//   pRTH   — previous RTH-session VWAP + 1/2/3 sigma bands (HLC3)
 //
 // Day/Week/Month H/L are the CURRENT developing extremes (they update intraday
 // as new highs/lows print). Previous-period values are confirmed and fixed.
@@ -24,6 +25,7 @@ showWeek  = input.bool(true, "Week Levels",      group = grpMain, inline = "b")
 showMonth = input.bool(true, "Month Levels",     group = grpMain, inline = "b")
 showIB    = input.bool(true, "Initial Balance",  group = grpMain, inline = "c")
 showADR   = input.bool(true, "ADR Projection",   group = grpMain, inline = "c")
+showVWAP  = input.bool(true, "pRTH VWAP",        group = grpMain, inline = "d")
 
 grpTime = "Time"
 tzMode   = input.string("New York", "Timezone", options = ["New York", "Exchange", "Custom"], group = grpTime)
@@ -64,6 +66,12 @@ ibMidOn   = input.bool(false, "IB Midpoint", group = grpIB)
 grpADR = "ADR Projection"
 adrLen = input.int(14, "ADR Length (days)", minval = 1, maxval = 100, group = grpADR)
 
+grpVWAP = "pRTH VWAP (previous RTH session)"
+vwapOn = input.bool(true, "VWAP", group = grpVWAP, inline = "v1")
+sig1On = input.bool(true, "±1σ",  group = grpVWAP, inline = "v1")
+sig2On = input.bool(true, "±2σ",  group = grpVWAP, inline = "v1")
+sig3On = input.bool(true, "±3σ",  group = grpVWAP, inline = "v1")
+
 grpStyle = "Appearance"
 rightOffset      = input.int(12, "Right Offset (bars)", minval = 1, maxval = 200, group = grpStyle)
 markerWidth      = input.int(4,  "Marker Width (bars)", minval = 1, maxval = 50,  group = grpStyle)
@@ -80,6 +88,7 @@ colMonth = input.color(color.rgb(175, 190, 255), "Month",           group = grpC
 colH4    = input.color(color.rgb(220, 180, 255), "H4",              group = grpCol, inline = "c3")
 colIB    = input.color(color.rgb(240, 220, 180), "Initial Balance", group = grpCol, inline = "c3")
 colADR   = input.color(color.rgb(0, 210, 220),   "ADR",             group = grpCol, inline = "c4")
+colVWAP  = input.color(color.rgb(255, 90, 200),  "pRTH VWAP",       group = grpCol, inline = "c4")
 
 //------------------------------------------------------------------------------
 // Storage
@@ -87,9 +96,11 @@ colADR   = input.color(color.rgb(0, 210, 220),   "ADR",             group = grpC
 var array<float>  rawP   = array.new<float>()
 var array<string> rawN   = array.new<string>()
 var array<color>  rawC   = array.new<color>()
+var array<bool>   rawM   = array.new<bool>()
 var array<float>  lvlP   = array.new<float>()
 var array<string> lvlN   = array.new<string>()
 var array<color>  lvlC   = array.new<color>()
+var array<bool>   lvlM   = array.new<bool>()
 var array<line>   poolLn = array.new<line>()
 var array<label>  poolLb = array.new<label>()
 
@@ -101,6 +112,15 @@ f_add(bool on, float p, string n, color c) =>
         array.push(rawP, p)
         array.push(rawN, n)
         array.push(rawC, c)
+        array.push(rawM, true)
+
+// Same as f_add, but the level never merges with others (kept visually distinct).
+f_addnm(bool on, float p, string n, color c) =>
+    if on and not na(p) and p > 0
+        array.push(rawP, p)
+        array.push(rawN, n)
+        array.push(rawC, c)
+        array.push(rawM, false)
 
 f_pad2(int v) =>
     v < 10 ? "0" + str.tostring(v) : str.tostring(v)
@@ -114,18 +134,20 @@ f_finalize() =>
     array.clear(lvlP)
     array.clear(lvlN)
     array.clear(lvlC)
+    array.clear(lvlM)
     int n = array.size(rawP)
     float tol = syminfo.mintick * mergeTicks
     if n > 0
         for i = 0 to n - 1
-            float p   = array.get(rawP, i)
-            string nm = array.get(rawN, i)
-            color cl  = array.get(rawC, i)
+            float p    = array.get(rawP, i)
+            string nm  = array.get(rawN, i)
+            color cl   = array.get(rawC, i)
+            bool mrgOk = array.get(rawM, i)
             bool merged = false
             int m = array.size(lvlP)
-            if mergeClose and mergeTicks > 0 and m > 0
+            if mergeClose and mergeTicks > 0 and m > 0 and mrgOk
                 for j = 0 to m - 1
-                    if math.abs(array.get(lvlP, j) - p) <= tol
+                    if array.get(lvlM, j) and math.abs(array.get(lvlP, j) - p) <= tol
                         array.set(lvlP, j, (array.get(lvlP, j) + p) * 0.5)
                         array.set(lvlN, j, array.get(lvlN, j) + " / " + nm)
                         merged := true
@@ -134,6 +156,7 @@ f_finalize() =>
                 array.push(lvlP, p)
                 array.push(lvlN, nm)
                 array.push(lvlC, cl)
+                array.push(lvlM, mrgOk)
     int sz = array.size(lvlP)
     if sz > 1
         for i = 0 to sz - 2
@@ -216,12 +239,25 @@ if timeframe.isintraday
 float adrHigh = not na(dL) and not na(adr) ? dL + adr : na
 float adrLow  = not na(dH) and not na(adr) ? dH - adr : na
 
+// Previous RTH session VWAP + sigma bands (HLC3). ta.vwap is anchored to the RTH
+// open so it accumulates only RTH bars; we snapshot the session's final VWAP and
+// 1 sigma on the first bar after the close, then hold them as fixed levels.
+// (Use an extended-hours chart so the session boundary can be detected.)
+[vwCur, vwUp1, vwLo1] = ta.vwap(hlc3, rthStart, 1)
+var float pdVwap = na
+var float pdSig  = na
+bool rthEnd = not inRTH and inRTH[1]
+if timeframe.isintraday and rthEnd
+    pdVwap := vwCur[1]
+    pdSig  := vwUp1[1] - vwCur[1]
+
 //------------------------------------------------------------------------------
 // Populate levels (priority order: most significant first)
 //------------------------------------------------------------------------------
 array.clear(rawP)
 array.clear(rawN)
 array.clear(rawC)
+array.clear(rawM)
 
 if showDay
     f_add(dHLOn, dH, "dH", colDay)
@@ -261,6 +297,15 @@ if showIB
 if showADR
     f_add(true, adrHigh, "ADR H", colADR)
     f_add(true, adrLow,  "ADR L", colADR)
+
+if showVWAP
+    f_addnm(vwapOn, pdVwap, "pRTH VWAP", colVWAP)
+    f_addnm(sig1On, pdVwap + pdSig,     "pRTH +1σ", colVWAP)
+    f_addnm(sig1On, pdVwap - pdSig,     "pRTH -1σ", colVWAP)
+    f_addnm(sig2On, pdVwap + 2 * pdSig, "pRTH +2σ", colVWAP)
+    f_addnm(sig2On, pdVwap - 2 * pdSig, "pRTH -2σ", colVWAP)
+    f_addnm(sig3On, pdVwap + 3 * pdSig, "pRTH +3σ", colVWAP)
+    f_addnm(sig3On, pdVwap - 3 * pdSig, "pRTH -3σ", colVWAP)
 
 f_finalize()
 f_render()
